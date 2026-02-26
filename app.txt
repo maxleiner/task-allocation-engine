@@ -1,0 +1,74 @@
+import streamlit as st
+import pandas as pd
+from datetime import datetime, timedelta
+
+st.title("Clinical Task Allocation Engine v0.1")
+
+st.write("Upload staff and task CSV files to generate allocations.")
+
+# Upload CSV files
+staff_file = st.file_uploader("Upload Staff CSV", type="csv")
+task_file = st.file_uploader("Upload Task CSV", type="csv")
+
+if staff_file and task_file:
+
+    staff_df = pd.read_csv(staff_file)
+    task_df = pd.read_csv(task_file)
+
+    # Convert time columns
+    staff_df["shift_start"] = pd.to_datetime(staff_df["shift_start"])
+    staff_df["shift_end"] = pd.to_datetime(staff_df["shift_end"])
+    task_df["task_time"] = pd.to_datetime(task_df["task_time"])
+
+    staff_df["assigned_minutes"] = 0
+
+    assignments = []
+
+    # Sort tasks by time
+    task_df = task_df.sort_values("task_time")
+
+    for index, task in task_df.iterrows():
+
+        eligible_staff = staff_df[
+            (staff_df["shift_start"] <= task["task_time"]) &
+            (staff_df["shift_end"] >= task["task_time"] + timedelta(minutes=task["duration"]))
+        ]
+
+        # Remove staff with overlapping tasks
+        for a in assignments:
+            eligible_staff = eligible_staff[
+                ~(
+                    (eligible_staff["name"] == a["staff"]) &
+                    (
+                        (task["task_time"] < a["end_time"]) &
+                        (task["task_time"] + timedelta(minutes=task["duration"]) > a["start_time"])
+                    )
+                )
+            ]
+
+        if not eligible_staff.empty:
+            chosen = eligible_staff.sort_values("assigned_minutes").iloc[0]
+
+            start_time = task["task_time"]
+            end_time = start_time + timedelta(minutes=task["duration"])
+
+            assignments.append({
+                "task": task["task_name"],
+                "start_time": start_time,
+                "end_time": end_time,
+                "staff": chosen["name"]
+            })
+
+            staff_df.loc[staff_df["name"] == chosen["name"], "assigned_minutes"] += task["duration"]
+        else:
+            assignments.append({
+                "task": task["task_name"],
+                "start_time": task["task_time"],
+                "end_time": task["task_time"] + timedelta(minutes=task["duration"]),
+                "staff": "UNASSIGNED"
+            })
+
+    assignment_df = pd.DataFrame(assignments)
+
+    st.subheader("Task Assignments")
+    st.dataframe(assignment_df)
